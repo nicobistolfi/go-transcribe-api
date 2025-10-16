@@ -114,9 +114,6 @@ functions:
           bucket: ${self:provider.environment.OUTPUT_BUCKET}
           event: s3:ObjectCreated:*
           existing: true
-          rules:
-            - prefix: transcribe-
-            - suffix: .json
     environment:
       INPUT_BUCKET: ${self:provider.environment.INPUT_BUCKET}
       OUTPUT_BUCKET: ${self:provider.environment.OUTPUT_BUCKET}

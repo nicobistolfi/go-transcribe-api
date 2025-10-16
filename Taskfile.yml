@@ -126,7 +126,7 @@ tasks:
     desc: View serverless function logs
     dotenv: ['.env']
     cmds:
-      - serverless logs -f api --stage {{.STAGE | default "dev"}} --tail
+      - serverless logs -f transcribe --stage {{.STAGE | default "dev"}} --tail
 
   sls:deploy:
     desc: Deploy to AWS Lambda (alias for serverless:deploy)

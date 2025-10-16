@@ -106,7 +106,7 @@ func handleS3Event(ctx context.Context, s3Event events.S3Event) (string, error) 
 
 		} else if bucketName == outputBucket {
 			// Output bucket: Send webhook notification if it's an AWS Transcribe output
-			if strings.HasPrefix(objectKey, "transcribe-") && strings.HasSuffix(objectKey, ".json") {
+			if strings.HasPrefix(objectKey, "transcripts/transcribe-") && strings.HasSuffix(objectKey, ".json") {
 				webhookEvent := handlers.S3WebhookEvent{
 					BucketName: bucketName,
 					ObjectKey:  objectKey,

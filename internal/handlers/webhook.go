@@ -48,14 +48,19 @@ func WebhookHandler(ctx context.Context, s3Event S3WebhookEvent, s3Client *s3.Cl
 	// Check if webhook URL is configured
 	webhookURL := os.Getenv("WEBHOOK_URL")
 	if webhookURL == "" {
-		slog.Debug("WEBHOOK_URL not configured, skipping webhook notification")
+		slog.Info("WEBHOOK_URL not configured, skipping webhook notification",
+			"bucket", s3Event.BucketName,
+			"key", s3Event.ObjectKey)
 		return nil
 	}
 
-	// Verify this is an AWS Transcribe output file (starts with "transcribe-" and ends with ".json")
-	if !strings.HasPrefix(s3Event.ObjectKey, "transcribe-") || !strings.HasSuffix(s3Event.ObjectKey, ".json") {
-		slog.Debug("Not a transcribe output file, skipping webhook",
-			"key", s3Event.ObjectKey)
+	// Verify this is an AWS Transcribe output file (contains "transcripts/transcribe-" and ends with ".json")
+	if !strings.Contains(s3Event.ObjectKey, "transcripts/transcribe-") || !strings.HasSuffix(s3Event.ObjectKey, ".json") {
+		slog.Info("File filtered out, not a transcribe output file, skipping webhook",
+			"bucket", s3Event.BucketName,
+			"key", s3Event.ObjectKey,
+			"has_transcripts_prefix", strings.Contains(s3Event.ObjectKey, "transcripts/transcribe-"),
+			"has_json_suffix", strings.HasSuffix(s3Event.ObjectKey, ".json"))
 		return nil
 	}
 
@@ -130,10 +135,10 @@ func downloadS3Object(ctx context.Context, s3Client *s3.Client, bucket, key stri
 }
 
 // findProcessedResultKey determines the results/ key from the transcribe output key
-// Example: transcribe-6__An_Introduction_to_RAG-1760587588.json -> results/6__An_Introduction_to_RAG.json
+// Example: transcripts/transcribe-6__An_Introduction_to_RAG-1760587588.json -> results/6__An_Introduction_to_RAG.json
 func findProcessedResultKey(transcribeKey string) (string, error) {
-	// Remove "transcribe-" prefix and ".json" suffix
-	name := strings.TrimPrefix(transcribeKey, "transcribe-")
+	// Remove "transcripts/transcribe-" prefix and ".json" suffix
+	name := strings.TrimPrefix(transcribeKey, "transcripts/transcribe-")
 	name = strings.TrimSuffix(name, ".json")
 
 	// Remove timestamp suffix (usually last part after final dash followed by numbers)
