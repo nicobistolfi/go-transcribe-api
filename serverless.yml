@@ -42,6 +42,7 @@ provider:
             - arn:aws:s3:::${self:provider.environment.INPUT_BUCKET}/*
         - Effect: Allow
           Action:
+            - s3:GetObject
             - s3:PutObject
             - s3:PutObjectAcl
           Resource:
