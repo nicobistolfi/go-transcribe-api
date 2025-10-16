@@ -328,7 +328,11 @@ func downloadTranscript(ctx context.Context, transcriptURL string) (string, erro
 	}
 
 	if len(transcriptData.Results.Transcripts) > 0 {
-		return transcriptData.Results.Transcripts[0].Transcript, nil
+		transcript := transcriptData.Results.Transcripts[0].Transcript
+		slog.Info("Downloaded transcript",
+			"url", transcriptURL,
+			"transcript_length", len(transcript))
+		return transcript, nil
 	}
 
 	return "", fmt.Errorf("no transcript found in response")
@@ -336,29 +340,51 @@ func downloadTranscript(ctx context.Context, transcriptURL string) (string, erro
 
 // saveTranscriptionResult saves the transcription result to S3 output bucket
 func saveTranscriptionResult(ctx context.Context, s3Client *s3.Client, outputBucket, originalKey string, result TranscriptionResult) error {
-	// Create output key based on original filename
-	outputKey := fmt.Sprintf("results/%s.json", strings.TrimSuffix(originalKey, getFileExt(originalKey)))
+	baseFilename := strings.TrimSuffix(originalKey, getFileExt(originalKey))
 
-	// Marshal result to JSON
+	// Save JSON result
+	jsonKey := fmt.Sprintf("results/%s.json", baseFilename)
 	jsonData, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal result: %w", err)
 	}
 
-	// Upload to S3
 	_, err = s3Client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(outputBucket),
-		Key:         aws.String(outputKey),
+		Key:         aws.String(jsonKey),
 		Body:        strings.NewReader(string(jsonData)),
 		ContentType: aws.String("application/json"),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to upload to S3: %w", err)
+		return fmt.Errorf("failed to upload JSON to S3: %w", err)
 	}
 
 	slog.Info("Saved transcription result to S3",
 		"bucket", outputBucket,
-		"key", outputKey)
+		"key", jsonKey)
+
+	// Save transcript text only if it's not empty
+	if result.Transcript != "" {
+		textKey := fmt.Sprintf("transcripts/%s.txt", baseFilename)
+		_, err = s3Client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket:      aws.String(outputBucket),
+			Key:         aws.String(textKey),
+			Body:        strings.NewReader(result.Transcript),
+			ContentType: aws.String("text/plain"),
+		})
+		if err != nil {
+			return fmt.Errorf("failed to upload transcript text to S3: %w", err)
+		}
+
+		slog.Info("Saved transcript text to S3",
+			"bucket", outputBucket,
+			"key", textKey,
+			"transcript_length", len(result.Transcript))
+	} else {
+		slog.Warn("Transcript is empty, skipping text file save",
+			"bucket", outputBucket,
+			"filename", baseFilename)
+	}
 
 	return nil
 }

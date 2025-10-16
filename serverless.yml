@@ -10,7 +10,7 @@ provider:
   memorySize: 1024
   timeout: 300
   environment:
-    API_KEY: ${env:API_KEY}
+    API_KEY: ${env:API_KEY, 'default-api-key'}
     PORT: ${env:PORT, '8080'}
     INPUT_BUCKET: ${self:service}-${self:provider.stage}-input
     OUTPUT_BUCKET: ${self:service}-${self:provider.stage}-output
@@ -61,11 +61,12 @@ functions:
           path: /
           method: ANY
     environment:
-      API_KEY: ${env:API_KEY}
+      API_KEY: ${env:API_KEY, 'default-api-key'}
 
   transcribe:
     handler: bootstrap
     events:
+      # Input bucket events - trigger transcription
       - s3:
           bucket: ${self:provider.environment.INPUT_BUCKET}
           event: s3:ObjectCreated:*
@@ -108,9 +109,18 @@ functions:
           existing: false
           rules:
             - suffix: .amr
+      # Output bucket events - trigger webhook when AWS Transcribe drops output
+      - s3:
+          bucket: ${self:provider.environment.OUTPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: true
+          rules:
+            - prefix: transcribe-
+            - suffix: .json
     environment:
       INPUT_BUCKET: ${self:provider.environment.INPUT_BUCKET}
       OUTPUT_BUCKET: ${self:provider.environment.OUTPUT_BUCKET}
+      WEBHOOK_URL: ${env:WEBHOOK_URL, ''}
 
 resources:
   Resources:

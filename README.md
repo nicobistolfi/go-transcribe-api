@@ -61,7 +61,14 @@ A Golang serverless API for transcribing audio and video files using AWS Transcr
 3. Lambda starts AWS Transcribe job
 4. Lambda polls for job completion
 5. Transcription result saved to **Output S3 Bucket**
-6. Original transcript available in AWS Transcribe output location
+   - AWS Transcribe raw output saved to `transcribe-{jobname}-{timestamp}.json`
+   - Processed result saved to `results/{filename}.json`
+   - Plain text transcript saved to `transcripts/{filename}.txt`
+6. **AWS Transcribe output triggers webhook** (if configured)
+   - S3 event fires when `transcribe-*.json` file is created
+   - Lambda downloads both AWS Transcribe output and processed result
+   - Webhook receives complete payload with both JSONs and metadata
+7. Original transcript available in AWS Transcribe output location
 
 ### Components
 
@@ -157,6 +164,7 @@ The application uses the following environment variables:
 | `AWS_SECRET_ACCESS_KEY` | AWS secret access key | - | Yes (unless using IAM roles) |
 | `INPUT_BUCKET` | S3 bucket for input files | - | Yes (for Lambda) |
 | `OUTPUT_BUCKET` | S3 bucket for output transcripts | - | Yes (for Lambda) |
+| `WEBHOOK_URL` | Webhook URL to receive transcription results | - | No |
 
 ## Running the Server Locally
 
@@ -375,12 +383,66 @@ aws s3 cp my-audio.mp3 s3://go-transcribe-api-dev-input/
    - Polls for completion
    - Saves result to output bucket
 
-3. **Retrieve transcription result**:
+3. **Retrieve transcription results**:
 ```bash
+# Download full JSON result
 aws s3 cp s3://go-transcribe-api-dev-output/results/my-audio.json ./
+
+# Download plain text transcript
+aws s3 cp s3://go-transcribe-api-dev-output/transcripts/my-audio.txt ./
 ```
 
-4. **Result format**:
+4. **Webhook Notification** (optional):
+   - If `WEBHOOK_URL` is configured, webhook is triggered when AWS Transcribe completes
+   - S3 event fires when `transcribe-*.json` file is created in output bucket
+   - Lambda downloads both AWS Transcribe raw output and processed result
+   - **Authentication**: Includes `X-Api-Key` header with the `API_KEY` value
+   - Timeout: 30 seconds
+   - Content-Type: application/json
+   - Payload includes:
+     - Event metadata (bucket, key, timestamp, region)
+     - Complete AWS Transcribe JSON output
+     - Processed result JSON with extracted transcript
+
+5. **Webhook Request Headers**:
+```
+Content-Type: application/json
+User-Agent: go-transcribe-api/1.0
+X-Api-Key: <your-api-key>
+```
+
+6. **Webhook Payload Example**:
+```json
+{
+  "event": {
+    "bucket": "go-transcribe-api-dev-output",
+    "key": "transcribe-my-audio-1234567890.json",
+    "timestamp": "2024-01-15T10:30:00Z",
+    "region": "us-west-1"
+  },
+  "transcribe_output": {
+    "jobName": "transcribe-my-audio-1234567890",
+    "accountId": "123456789",
+    "results": {
+      "transcripts": [{
+        "transcript": "Full transcript text from AWS Transcribe..."
+      }],
+      "items": [...]
+    },
+    "status": "COMPLETED"
+  },
+  "processed_result": {
+    "filename": "my-audio.mp3",
+    "job_name": "transcribe-my-audio-1234567890",
+    "status": "COMPLETED",
+    "transcript": "Full transcript text...",
+    "language_code": "en-US",
+    "success": true
+  }
+}
+```
+
+7. **Processed result format**:
 ```json
 {
   "filename": "my-audio.mp3",

@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/nicobistolfi/go-transcribe-api/internal/handlers"
 	"github.com/nicobistolfi/go-transcribe-api/internal/logging"
 	_ "github.com/nicobistolfi/go-transcribe-api/internal/models"
@@ -53,8 +56,20 @@ func handleRequest(ctx context.Context, event interface{}) (interface{}, error) 
 	}, nil
 }
 
-// handleS3Event processes S3 event for transcription
+// handleS3Event processes S3 events for both transcription and webhook notifications
 func handleS3Event(ctx context.Context, s3Event events.S3Event) (string, error) {
+	// Get bucket names from environment
+	inputBucket := os.Getenv("INPUT_BUCKET")
+	outputBucket := os.Getenv("OUTPUT_BUCKET")
+
+	// Create AWS config and S3 client for webhook handler
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		slog.Error("Failed to load AWS config", "error", err)
+		return "", fmt.Errorf("failed to load AWS config: %w", err)
+	}
+	s3Client := s3.NewFromConfig(cfg)
+
 	for _, record := range s3Event.Records {
 		bucketName := record.S3.Bucket.Name
 		objectKey, err := url.QueryUnescape(record.S3.Object.Key)
@@ -69,27 +84,57 @@ func handleS3Event(ctx context.Context, s3Event events.S3Event) (string, error) 
 			"object_key", objectKey,
 			"region", record.AWSRegion)
 
-		// Create S3 event info
-		s3Info := handlers.S3EventInfo{
-			BucketName: bucketName,
-			ObjectKey:  objectKey,
-			Region:     record.AWSRegion,
-		}
+		// Route based on bucket type
+		if bucketName == inputBucket {
+			// Input bucket: Process transcription
+			s3Info := handlers.S3EventInfo{
+				BucketName: bucketName,
+				ObjectKey:  objectKey,
+				Region:     record.AWSRegion,
+			}
 
-		// Process transcription
-		result, err := handlers.TranscribeHandler(ctx, s3Info)
-		if err != nil {
-			slog.Error("Transcription failed", "error", err, "bucket", bucketName, "key", objectKey)
-			return fmt.Sprintf("Failed to process %s: %v", objectKey, err), err
-		}
+			result, err := handlers.TranscribeHandler(ctx, s3Info)
+			if err != nil {
+				slog.Error("Transcription failed", "error", err, "bucket", bucketName, "key", objectKey)
+				return fmt.Sprintf("Failed to process %s: %v", objectKey, err), err
+			}
 
-		slog.Info("Transcription completed",
-			"job_name", result.JobName,
-			"status", result.Status,
-			"success", result.Success)
+			slog.Info("Transcription completed",
+				"job_name", result.JobName,
+				"status", result.Status,
+				"success", result.Success)
+
+		} else if bucketName == outputBucket {
+			// Output bucket: Send webhook notification if it's an AWS Transcribe output
+			if strings.HasPrefix(objectKey, "transcribe-") && strings.HasSuffix(objectKey, ".json") {
+				webhookEvent := handlers.S3WebhookEvent{
+					BucketName: bucketName,
+					ObjectKey:  objectKey,
+					Region:     record.AWSRegion,
+				}
+
+				if err := handlers.WebhookHandler(ctx, webhookEvent, s3Client); err != nil {
+					slog.Error("Webhook notification failed", "error", err, "bucket", bucketName, "key", objectKey)
+					// Don't return error - webhook failure shouldn't fail the event processing
+				} else {
+					slog.Info("Webhook notification sent successfully",
+						"bucket", bucketName,
+						"key", objectKey)
+				}
+			} else {
+				slog.Debug("Skipping non-transcribe output file",
+					"bucket", bucketName,
+					"key", objectKey)
+			}
+		} else {
+			slog.Warn("Event from unknown bucket",
+				"bucket", bucketName,
+				"expected_input", inputBucket,
+				"expected_output", outputBucket)
+		}
 	}
 
-	return "Transcription job(s) initiated successfully", nil
+	return "S3 event(s) processed successfully", nil
 }
 
 //	@Summary		Health check endpoint
