@@ -105,7 +105,7 @@ func TranscribeHandler(ctx context.Context, s3Event S3EventInfo) (TranscriptionR
 	jobName := generateJobName(s3Event.ObjectKey)
 
 	// Start transcription job
-	result, err := startTranscriptionJob(ctx, transcribeClient, jobName, s3Event.BucketName, s3Event.ObjectKey, mediaFormat, outputBucket)
+	_, err = startTranscriptionJob(ctx, transcribeClient, jobName, s3Event.BucketName, s3Event.ObjectKey, mediaFormat, outputBucket)
 	if err != nil {
 		slog.Error("Failed to start transcription job", "error", err)
 		return TranscriptionResult{
@@ -180,7 +180,7 @@ func getMediaFormat(filename string) (types.MediaFormat, error) {
 // generateJobName creates a unique job name from object key and timestamp
 func generateJobName(objectKey string) string {
 	// Remove extension and replace invalid characters
-	name := strings.TrimSuffix(objectKey, filepath.Ext(objectKey))
+	name := strings.TrimSuffix(objectKey, getFileExt(objectKey))
 	name = strings.ReplaceAll(name, "/", "-")
 	name = strings.ReplaceAll(name, " ", "_")
 	name = strings.ReplaceAll(name, ".", "_")
@@ -337,7 +337,7 @@ func downloadTranscript(ctx context.Context, transcriptURL string) (string, erro
 // saveTranscriptionResult saves the transcription result to S3 output bucket
 func saveTranscriptionResult(ctx context.Context, s3Client *s3.Client, outputBucket, originalKey string, result TranscriptionResult) error {
 	// Create output key based on original filename
-	outputKey := fmt.Sprintf("results/%s.json", strings.TrimSuffix(originalKey, filepath.Ext(originalKey)))
+	outputKey := fmt.Sprintf("results/%s.json", strings.TrimSuffix(originalKey, getFileExt(originalKey)))
 
 	// Marshal result to JSON
 	jsonData, err := json.MarshalIndent(result, "", "  ")
@@ -378,7 +378,7 @@ func respondWithError(w http.ResponseWriter, statusCode int, message string) {
 }
 
 // Helper for filepath.Ext equivalent
-func filepath.Ext(path string) string {
+func getFileExt(path string) string {
 	for i := len(path) - 1; i >= 0 && path[i] != '/'; i-- {
 		if path[i] == '.' {
 			return path[i:]
