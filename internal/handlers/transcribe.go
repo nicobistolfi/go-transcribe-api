@@ -363,29 +363,6 @@ func saveTranscriptionResult(ctx context.Context, s3Client *s3.Client, outputBuc
 		"bucket", outputBucket,
 		"key", jsonKey)
 
-	// Save transcript text only if it's not empty
-	if result.Transcript != "" {
-		textKey := fmt.Sprintf("transcripts/%s.txt", baseFilename)
-		_, err = s3Client.PutObject(ctx, &s3.PutObjectInput{
-			Bucket:      aws.String(outputBucket),
-			Key:         aws.String(textKey),
-			Body:        strings.NewReader(result.Transcript),
-			ContentType: aws.String("text/plain"),
-		})
-		if err != nil {
-			return fmt.Errorf("failed to upload transcript text to S3: %w", err)
-		}
-
-		slog.Info("Saved transcript text to S3",
-			"bucket", outputBucket,
-			"key", textKey,
-			"transcript_length", len(result.Transcript))
-	} else {
-		slog.Warn("Transcript is empty, skipping text file save",
-			"bucket", outputBucket,
-			"filename", baseFilename)
-	}
-
 	return nil
 }
 
