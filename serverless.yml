@@ -1,0 +1,133 @@
+service: go-transcribe-api
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: provided.al2
+  stage: ${opt:stage, 'dev'}
+  region: ${opt:region, 'us-west-1'}
+  memorySize: 1024
+  timeout: 300
+  environment:
+    API_KEY: ${env:API_KEY}
+    PORT: ${env:PORT, '8080'}
+    INPUT_BUCKET: ${self:service}-${self:provider.stage}-input
+    OUTPUT_BUCKET: ${self:service}-${self:provider.stage}-output
+  apiGateway:
+    binaryMediaTypes:
+      - '*/*'
+
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+          Resource: 'arn:aws:logs:*:*:*'
+        - Effect: Allow
+          Action:
+            - transcribe:StartTranscriptionJob
+            - transcribe:GetTranscriptionJob
+            - transcribe:DeleteTranscriptionJob
+          Resource: '*'
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:ListBucket
+          Resource:
+            - arn:aws:s3:::${self:provider.environment.INPUT_BUCKET}
+            - arn:aws:s3:::${self:provider.environment.INPUT_BUCKET}/*
+        - Effect: Allow
+          Action:
+            - s3:PutObject
+            - s3:PutObjectAcl
+          Resource:
+            - arn:aws:s3:::${self:provider.environment.OUTPUT_BUCKET}
+            - arn:aws:s3:::${self:provider.environment.OUTPUT_BUCKET}/*
+
+# No plugins needed since we build the binary ourselves
+
+functions:
+  api:
+    handler: bootstrap
+    events:
+      - httpApi:
+          path: /{proxy+}
+          method: ANY
+      - httpApi:
+          path: /
+          method: ANY
+    environment:
+      API_KEY: ${env:API_KEY}
+
+  transcribe:
+    handler: bootstrap
+    events:
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .mp3
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .mp4
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .wav
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .flac
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .ogg
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .webm
+      - s3:
+          bucket: ${self:provider.environment.INPUT_BUCKET}
+          event: s3:ObjectCreated:*
+          existing: false
+          rules:
+            - suffix: .amr
+    environment:
+      INPUT_BUCKET: ${self:provider.environment.INPUT_BUCKET}
+      OUTPUT_BUCKET: ${self:provider.environment.OUTPUT_BUCKET}
+
+resources:
+  Resources:
+    OutputBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:provider.environment.OUTPUT_BUCKET}
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+
+# Exclude everything except the binary
+package:
+  individually: true
+  exclude:
+    - ./**
+  include:
+    - ./bootstrap
