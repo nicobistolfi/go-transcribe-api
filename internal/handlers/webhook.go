@@ -18,9 +18,8 @@ import (
 
 // WebhookPayload represents the payload sent to the webhook endpoint
 type WebhookPayload struct {
-	Event            EventMetadata   `json:"event"`
-	TranscribeOutput json.RawMessage `json:"transcribe_output"`
-	ProcessedResult  json.RawMessage `json:"processed_result"`
+	Event      EventMetadata `json:"event"`
+	Transcript string        `json:"transcript"`
 }
 
 // EventMetadata contains S3 event information
@@ -70,24 +69,26 @@ func WebhookHandler(ctx context.Context, s3Event S3WebhookEvent, s3Client *s3.Cl
 		return fmt.Errorf("failed to download transcribe output: %w", err)
 	}
 
-	// Extract the original filename from the job name to find the processed result
-	// AWS Transcribe output key format: transcribe-{jobname}.json
-	// We need to find the corresponding results/{original-filename}.json
-	processedKey, err := findProcessedResultKey(s3Event.ObjectKey)
-	if err != nil {
-		slog.Warn("Could not determine processed result key", "error", err, "transcribe_key", s3Event.ObjectKey)
+	// Parse the transcribe output to extract the transcript text
+	var transcribeData struct {
+		Results struct {
+			Transcripts []struct {
+				Transcript string `json:"transcript"`
+			} `json:"transcripts"`
+		} `json:"results"`
 	}
 
-	var processedResult []byte
-	if processedKey != "" {
-		// Download processed result from results/ folder
-		processedResult, err = downloadS3Object(ctx, s3Client, s3Event.BucketName, processedKey)
-		if err != nil {
-			slog.Warn("Failed to download processed result", "error", err, "key", processedKey)
-			processedResult = []byte("{}")
-		}
-	} else {
-		processedResult = []byte("{}")
+	if err := json.Unmarshal(transcribeOutput, &transcribeData); err != nil {
+		return fmt.Errorf("failed to parse transcribe output: %w", err)
+	}
+
+	transcript := ""
+	if len(transcribeData.Results.Transcripts) > 0 {
+		transcript = transcribeData.Results.Transcripts[0].Transcript
+	}
+
+	if transcript == "" {
+		slog.Warn("No transcript found in transcribe output", "key", s3Event.ObjectKey)
 	}
 
 	// Construct webhook payload
@@ -98,8 +99,7 @@ func WebhookHandler(ctx context.Context, s3Event S3WebhookEvent, s3Client *s3.Cl
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
 			Region:    s3Event.Region,
 		},
-		TranscribeOutput: json.RawMessage(transcribeOutput),
-		ProcessedResult:  json.RawMessage(processedResult),
+		Transcript: transcript,
 	}
 
 	// Send webhook notification
@@ -110,7 +110,7 @@ func WebhookHandler(ctx context.Context, s3Event S3WebhookEvent, s3Client *s3.Cl
 	slog.Info("Webhook sent successfully",
 		"webhook_url", webhookURL,
 		"transcribe_key", s3Event.ObjectKey,
-		"processed_key", processedKey)
+		"transcript_length", len(transcript))
 
 	return nil
 }
@@ -132,35 +132,6 @@ func downloadS3Object(ctx context.Context, s3Client *s3.Client, bucket, key stri
 	}
 
 	return data, nil
-}
-
-// findProcessedResultKey determines the results/ key from the transcribe output key
-// Example: transcripts/transcribe-6__An_Introduction_to_RAG-1760587588.json -> results/6__An_Introduction_to_RAG.json
-func findProcessedResultKey(transcribeKey string) (string, error) {
-	// Remove "transcripts/transcribe-" prefix and ".json" suffix
-	name := strings.TrimPrefix(transcribeKey, "transcripts/transcribe-")
-	name = strings.TrimSuffix(name, ".json")
-
-	// Remove timestamp suffix (usually last part after final dash followed by numbers)
-	// Example: "6__An_Introduction_to_RAG-1760587588" -> "6__An_Introduction_to_RAG"
-	parts := strings.Split(name, "-")
-	if len(parts) > 1 {
-		// Check if last part is a timestamp (all digits)
-		lastPart := parts[len(parts)-1]
-		isTimestamp := true
-		for _, ch := range lastPart {
-			if ch < '0' || ch > '9' {
-				isTimestamp = false
-				break
-			}
-		}
-		if isTimestamp && len(lastPart) >= 10 {
-			// Remove timestamp
-			name = strings.Join(parts[:len(parts)-1], "-")
-		}
-	}
-
-	return fmt.Sprintf("results/%s.json", name), nil
 }
 
 // sendWebhook sends the webhook payload to the configured URL
