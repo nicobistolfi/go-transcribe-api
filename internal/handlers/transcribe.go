@@ -178,16 +178,25 @@ func getMediaFormat(filename string) (types.MediaFormat, error) {
 }
 
 // generateJobName creates a unique job name from object key and timestamp
+// AWS Transcribe job names must match: ^[0-9a-zA-Z._-]+
 func generateJobName(objectKey string) string {
-	// Remove extension and replace invalid characters
+	// Remove extension
 	name := strings.TrimSuffix(objectKey, getFileExt(objectKey))
-	name = strings.ReplaceAll(name, "/", "-")
-	name = strings.ReplaceAll(name, " ", "_")
-	name = strings.ReplaceAll(name, ".", "_")
+
+	// Build sanitized name keeping only allowed characters
+	var sanitized strings.Builder
+	for _, ch := range name {
+		if (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '_' || ch == '-' {
+			sanitized.WriteRune(ch)
+		} else if ch == ' ' || ch == '/' {
+			sanitized.WriteRune('_')
+		}
+		// Skip any other invalid characters
+	}
 
 	// Add timestamp to ensure uniqueness
 	timestamp := time.Now().Unix()
-	return fmt.Sprintf("transcribe-%s-%d", name, timestamp)
+	return fmt.Sprintf("transcribe-%s-%d", sanitized.String(), timestamp)
 }
 
 // startTranscriptionJob starts an AWS Transcribe job
